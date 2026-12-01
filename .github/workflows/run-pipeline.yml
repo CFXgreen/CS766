@@ -1,0 +1,44 @@
+name: Run object-removal pipeline
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: "Dataset (ams, dam-shaky) or 'all'"
+        default: all
+      method:
+        description: "Method (average, median, sift, flow, crossnorm) - ignored when dataset=all"
+        default: sift
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run pipeline
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dataset }}" != "all" ]; then
+            python -m objremoval.pipeline --dataset "${{ inputs.dataset }}" --method "${{ inputs.method }}"
+          else
+            python -m objremoval.pipeline --all
+          fi
+      - name: Write job summary
+        if: always()
+        run: |
+          echo "## Results" >> "$GITHUB_STEP_SUMMARY"
+          for f in results/*/*/report.json; do
+            python -c "import json,sys;r=json.load(open(sys.argv[1]));print(f\"- **{r['dataset']} / {r['method']}** {r['resolution']}: foreground {r['foreground_pct']}%, {r['seconds']['total']} s\")" "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results
+          path: results/
