@@ -8,6 +8,12 @@ objects (people) by comparing each frame with that model, and **removes** them b
 pixels from the background. Hand-held bursts are first **aligned** to a reference frame, using one
 of three registration methods: SIFT + RANSAC, optical flow or cross-correlation.
 
+**Every computer-vision algorithm is implemented from scratch.** That includes SIFT, the
+DLT homography, RANSAC, pyramidal Lucas-Kanade, normalised cross-correlation, Gaussian
+filtering, warping and morphology. No OpenCV, scikit-image, MATLAB toolbox or VLFeat is used.
+The only libraries are NumPy (arrays and basic linear algebra: SVD, FFT, median) and Pillow,
+which only reads and writes JPEG/PNG files.
+
 <p align="center">
   <img src="docs/img/dam-shaky_before_after.jpg" width="900"><br>
   <em>Hand-held "dam-shaky" burst, 7 photos. Left: people detected in the reference frame (red).
@@ -23,12 +29,13 @@ of three registration methods: SIFT + RANSAC, optical flow or cross-correlation.
 
 ## Quick start
 
-Everything runs on a CPU. You don't need MATLAB or a GPU.
+Everything runs on a CPU. You only need Python with NumPy and Pillow; no MATLAB or GPU.
 
 ```bash
 pip install -r requirements.txt
-python -m objremoval.pipeline --all                         # every dataset x method (about 25 s)
+python -m objremoval.pipeline --all                         # every dataset x method (about 2 min)
 python -m objremoval.pipeline --dataset dam-shaky --method sift
+python -m pytest tests                                      # checks every algorithm against a known answer
 ```
 
 The datasets ship as `data/*.zip` and are unpacked automatically on first use. Results are
@@ -46,14 +53,14 @@ written to `results/<dataset>/<method>/`:
 
 ### Run it in the cloud
 
-* **GitHub Actions:** `.github/workflows/run-pipeline.yml` runs the full pipeline on every push
-  and pull request. It posts a summary table on the run page and uploads `results/` as a
+* **GitHub Actions:** `.github/workflows/run-pipeline.yml` runs the unit tests and then the full
+  pipeline on every push and pull request. It posts a summary table on the run page and uploads `results/` as a
   downloadable artifact. To run a single dataset or method on demand, open **Actions → Run
-  object-removal pipeline → Run workflow**. A full run takes about a minute on a standard
+  object-removal pipeline → Run workflow**. A full run takes a few minutes on a standard
   `ubuntu-latest` runner.
 * **GitHub Codespaces:** open the repository in a Codespace. The `.devcontainer` installs the
   dependencies, so you can start running commands right away.
-* **Any other machine:** you only need Python 3.9+ with NumPy and OpenCV (headless).
+* **Any other machine:** you only need Python 3.9+ with NumPy and Pillow.
 
 ### Options
 
@@ -96,29 +103,34 @@ A median of misaligned frames blurs edges and produces false detections all alon
 (see the `median` row for dam-shaky). Before the median, each frame is therefore warped onto the
 reference frame with one of three methods:
 
-| method | model | idea |
+| method | model | our implementation |
 |---|---|---|
-| `sift` | homography | SIFT keypoints, ratio-test matching, RANSAC homography (ε = 2 px), then a perspective warp |
-| `flow` | dense per-pixel field | pyramidal dense optical flow, with histogram equalisation and Gaussian-smoothed flow |
-| `crossnorm` | translation only | normalised cross-correlation of the reference (central crop) within the current frame; the peak gives the shift |
+| `sift` | homography | **SIFT** (`sift.py`): Gaussian scale space and difference-of-Gaussians, 3×3×3 extrema with sub-pixel refinement, contrast and edge rejection, 36-bin orientation histogram, 4×4×8 = 128-D descriptor, ratio-test matching. **DLT** (`geometry.py`): the 2n×9 system from `computeHomography.m`, solved by SVD with Hartley normalisation. **RANSAC**: 4-point samples, transfer error ≤ 2 px, re-fit on all inliers. **Warp** (`imageops.py`): inverse mapping with bilinear interpolation. |
+| `flow` | dense per-pixel field | **Pyramidal Lucas-Kanade** (`flow.py`): the same per-pixel least-squares problem as `opticalFlowLK.m`. The window sums of IxIx, IxIy, IyIy, IxIt and IyIt come from integral images, and each 2×2 system is solved in closed form, so all pixels are processed together instead of in a loop. Uses a [1 4 6 4 1] pyramid, 4 levels × 3 warp iterations, and histogram equalisation. |
+| `crossnorm` | translation only | **Normalised cross-correlation** (`ncc.py`): `normxcorr2` done as in Lewis (1995). The numerator uses the FFT convolution theorem and the local energy uses integral images. A central crop of the reference is searched for in each frame; the peak gives the shift. |
 
 ### 3. Foreground mask and removal
 
-`|reference − background|` is converted to grayscale and thresholded. A disk-shaped open removes
-speckle, a close fills gaps, and `imfill`-style hole filling completes the mask. To remove the
+`|reference − background|` is converted to grayscale and thresholded. A disk-shaped opening removes
+speckle, a closing fills gaps, and hole filling completes the mask. All three steps are our own
+code in `morphology.py`; hole filling is a breadth-first flood fill from the image border. To remove the
 objects, the mask is dilated and feathered, and the background is blended in so no seams show.
 
 ---
 
 ## Results
 
-Timings are from a 4-vCPU cloud container. Foreground % is the share of the reference frame
-flagged as moving. On the dam-shaky set, lower means fewer false detections from misalignment.
+Timings are from a 4-vCPU cloud container and include loading and downscaling the photos.
+Foreground % is the share of the reference frame flagged as moving. On the dam-shaky set, lower
+means fewer false detections from misalignment.
 
 | dataset | resolution | average | median | **sift** | flow | crossnorm |
 |---|---|---|---|---|---|---|
-| ams (21 frames, fixed camera) | 1024×768 | 8.4 % · 0.4 s | 7.8 % · 1.2 s | 7.8 % · 4.5 s | 7.1 % · 6.9 s | 7.8 % · 1.3 s |
-| dam-shaky (7 frames, hand-held) | 1600×900 | 54.5 % · 0.6 s | 21.3 % · 0.8 s | **10.1 % · 3.7 s** | 6.9 % · 3.5 s | 17.8 % · 0.9 s |
+| ams (21 frames, fixed camera) | 1024×768 | 8.5 % · 0.5 s | 7.8 % · 1.0 s | 7.8 % · 15 s | 6.6 % · 21 s | 7.8 % · 5.5 s |
+| dam-shaky (7 frames, hand-held) | 1600×900 | 53.5 % · 8 s | 22.0 % · 9 s | **9.1 % · 17 s** | 10.4 % · 19 s | 19.5 % · 11 s |
+
+On dam-shaky, our SIFT finds about 1500–2000 keypoints per frame. Of those, 450–700 pass the
+ratio test and 250–540 are RANSAC inliers (see `report.json`).
 
 <details>
 <summary><b>dam-shaky: all methods</b> (detected objects | background | objects removed)</summary>
@@ -136,12 +148,13 @@ flagged as moving. On the dam-shaky set, lower means fewer false detections from
   motion for a distant, roughly planar scene, and RANSAC ignores the matches that land on people.
 * **Cross-correlation** recovers only a translation. On dam-shaky the frames also rotate and
   change scale slightly, so edges far from the centre still don't line up.
-* **Dense optical flow** gives the smallest mask, but for the wrong reason: the flow also tracks
-  the *people*, so it partly warps them out of view instead of exposing them. The result is
-  smeared, ghost-like backgrounds (see the `flow` row for ams). Flow needs to be restricted to the
-  background, or replaced by a global motion model, before it is useful here.
+* **Dense optical flow** lines up the background well, but it also tracks the *people*. It warps
+  pieces of them, and of whatever they cover, into other positions, which leaves blotchy patches
+  in the background (see the `flow` rows). LK also gives no answer in flat regions such as the
+  white letters and the sky (the aperture problem). Flow needs to be restricted to the background,
+  or replaced by a global motion model, before it is useful here.
 * On the fixed-camera ams set, alignment doesn't help, so plain `median` is just as good and
-  three times faster.
+  more than ten times faster.
 * The approach fails wherever a person stays in the same spot in more than half of the frames.
   The median then treats them as background.
 
@@ -158,28 +171,45 @@ three reasons:
 | `Crossnorm/Op_crossnorm.m` | `normxcorr2` of the *whole* 12 MP frame against another 12 MP frame | the correlation surface is 9279×5219; the FFT buffers alone take several GB of RAM |
 | all scripts | full-resolution `double` frame buffers (`zeros([size(I), N])`) | about 290 MB per buffered frame |
 
-The Python port keeps the same algorithms but uses OpenCV's compiled implementations:
-Farneback dense flow replaces the per-pixel LK loop, and template matching on a central crop
-replaces full `normxcorr2`. By default it also downsamples the 12 MP images to 1600 px. Measured
-on 4 vCPUs:
+The Python port keeps the **same algorithms, still written by us**, but restructures the slow
+parts:
 
-| dam-shaky | 1600 px (default) | full 4640 px (`--max-side 0`) |
+* **Lucas-Kanade:** the per-pixel loop that calls `pinv` is replaced by five integral-image window
+  sums and a closed-form 2×2 solve. This gives the same least-squares solution at every pixel and
+  processes the whole image at once.
+* **Cross-correlation:** `normxcorr2` uses FFTs and integral images, and only a central crop of
+  the reference is searched for, so the correlation surface is small.
+* **RANSAC:** 250 hypotheses are scored at once with array operations instead of a per-point
+  `for` loop.
+* **Input size:** the 12 MP dam-shaky photos are downscaled to 1600 px by default.
+
+Measured on 4 vCPUs:
+
+| dam-shaky (7 frames) | 1600 px (default) | full 4640×2610 (`--max-side 0`) |
 |---|---|---|
-| sift | 3.7 s | 72 s, 3.3 GB peak RAM |
-| flow | 3.5 s | 33 s, 1.4 GB |
-| crossnorm | 0.9 s | 5.4 s, 1.3 GB |
+| sift | 17 s | 96 s, 2.7 GB peak RAM |
+| flow | 19 s | 136 s, 2.4 GB |
+| crossnorm | 11 s | 36 s, 2.7 GB |
 
-The full `--all` run takes about 25 s and stays under 1 GB of RAM, so it fits in the free GitHub
-Actions runner.
+`--all` (both datasets × all 5 methods) takes about 2 minutes and peaks at 1.6 GB of RAM, so it
+fits in a free GitHub Actions runner.
 
 ---
 
 ## Repository layout
 
 ```
-objremoval/          Python implementation
-  core.py            I/O, alignment (SIFT/flow/crossnorm), background models, masks, removal
+objremoval/          Python implementation (all vision code written from scratch)
+  imageops.py        gray, histeq, Gaussian blur, integral-image box sums, gradients,
+                     bilinear sampling, resize, pyramid, homography/flow warps
+  morphology.py      disk, erode/dilate/open/close, boundary, hole filling
+  sift.py            SIFT detector + descriptor, ratio-test matching
+  geometry.py        DLT homography, RANSAC
+  flow.py            pyramidal Lucas-Kanade
+  ncc.py             normalised cross-correlation, shift estimation
+  core.py            alignment wrappers, background models, mask, object removal
   pipeline.py        CLI, per-run reports, comparison montages
+tests/               checks each algorithm against a known answer (synthetic data + a real photo)
 data/                ams.zip, dam-shaky.zip (unpacked on first run)
 docs/img/            figures used in this README
 matlab/              original MATLAB code (paths made relative to data/)
@@ -204,7 +234,7 @@ issues:
   at dam-shaky.
 * `genSIFTMatches.m` expects the VLFeat `sift_lib/` MEX files, which are not in the repository.
   Either install VLFeat or call it with `'MATLAB'`, which needs the Computer Vision Toolbox,
-  R2021b or newer.
+  R2021b or newer. The Python port has its own SIFT, so it needs neither.
 * In `median_filter.m`, the first section uses `foreground` before it is defined. The video
   section needs `rolling_tape_2.mp4`, which is not included. The update
   `bgModel = median(cat(4, bgModel, I), 4)` takes the median of only **two** images, which is

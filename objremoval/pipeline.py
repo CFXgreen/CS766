@@ -10,10 +10,11 @@ import json
 import time
 from pathlib import Path
 
-import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 from . import core
+from .imageops import imread, imwrite, resize
 
 # method -> (aligner, background model)
 METHODS = {
@@ -45,13 +46,13 @@ def run(dataset: str, method: str, out_dir: Path, threshold: int | None = None,
 
     reference = frames[ref]
     t1 = time.perf_counter()
-    aligner = core.ALIGNERS[aligner_name]
+    aligner = core.make_aligner(aligner_name, reference)
     aligned, stats = [], []
     for i, f in enumerate(frames):
         if i == ref:
             aligned.append(f)
             continue
-        w, s = aligner(reference, f)
+        w, s = aligner(f)
         aligned.append(w)
         stats.append({"frame": i, **s})
     t_align = time.perf_counter() - t1
@@ -68,10 +69,10 @@ def run(dataset: str, method: str, out_dir: Path, threshold: int | None = None,
 
     out = Path(out_dir) / dataset / method
     out.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(out / "background.jpg"), bg, [cv2.IMWRITE_JPEG_QUALITY, 92])
-    cv2.imwrite(str(out / "foreground_mask.png"), mask)
-    cv2.imwrite(str(out / "overlay.jpg"), core.overlay(reference, mask), [cv2.IMWRITE_JPEG_QUALITY, 92])
-    cv2.imwrite(str(out / "objects_removed.jpg"), removed, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    imwrite(out / "background.jpg", bg)
+    imwrite(out / "foreground_mask.png", mask)
+    imwrite(out / "overlay.jpg", core.overlay(reference, mask))
+    imwrite(out / "objects_removed.jpg", removed)
 
     report = {
         "dataset": dataset, "method": method, "frames": len(frames),
@@ -88,24 +89,23 @@ def run(dataset: str, method: str, out_dir: Path, threshold: int | None = None,
 
 
 def montage(results_dir: Path, dataset: str, methods: list[str], width: int = 1600) -> Path:
-    """One row per method: overlay | background | objects removed."""
+    """One row per method: overlay | background | objects removed (presentation only)."""
     rows = []
     for m in methods:
         d = Path(results_dir) / dataset / m
-        tiles = [cv2.imread(str(d / n)) for n in ("overlay.jpg", "background.jpg", "objects_removed.jpg")]
-        row = np.hstack(tiles)
+        row = np.hstack([imread(d / n) for n in ("overlay.jpg", "background.jpg", "objects_removed.jpg")])
         label_h = max(28, row.shape[0] // 14)
-        bar = np.full((label_h, row.shape[1], 3), 255, np.uint8)
-        fs = label_h / 32
+        bar = Image.new("RGB", (row.shape[1], label_h), "white")
+        draw = ImageDraw.Draw(bar)
+        font = ImageFont.load_default(size=int(label_h * 0.6))
         for k, t in enumerate([f"{m}: detected objects", "background model", "objects removed"]):
-            cv2.putText(bar, t, (k * row.shape[1] // 3 + 10, int(label_h * 0.75)),
-                        cv2.FONT_HERSHEY_SIMPLEX, fs, (0, 0, 0), max(1, int(fs * 2)), cv2.LINE_AA)
-        rows.append(np.vstack([bar, row]))
+            draw.text((k * row.shape[1] // 3 + 10, label_h * 0.15), t, fill="black", font=font)
+        rows.append(np.vstack([np.asarray(bar), row]))
     img = np.vstack(rows)
     s = width / img.shape[1]
-    img = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    img = np.clip(resize(img, (round(img.shape[0] * s), width)) + 0.5, 0, 255).astype(np.uint8)
     path = Path(results_dir) / f"{dataset}_comparison.jpg"
-    cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    imwrite(path, img)
     return path
 
 
