@@ -2,6 +2,11 @@
 
 **CS766 Computer Vision: final project**
 
+> **About this project.** This was a group project for CS766 by a team of three. We chose
+> **object removal from images**: removing people and other moving objects from a set of photos
+> of the same scene. Each of us explored the problem with our own approach and implementation.
+> **This repository contains my implementation.**
+
 Take several photos of a busy landmark and get back one clean photo with the tourists gone.
 The project builds a **background model** from a short burst of images, **detects** the moving
 objects (people) by comparing each frame with that model, and **removes** them by filling those
