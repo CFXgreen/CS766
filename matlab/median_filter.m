@@ -1,5 +1,5 @@
 % Load the first image in the sequence
-folder = 'C:\Users\Dimuth Panditharatne\Desktop\Spring 2023\CS 766\MATLAB\ams\';
+folder = fullfile('..','data','ams', filesep);
 filelist = dir([folder '*.jpg']);
 I = imread([folder filelist(1).name]);
 
@@ -98,7 +98,7 @@ end
 %% adaptive thresholding
 
 % Load the first image in the sequence
-folder = 'C:\Users\Dimuth Panditharatne\Desktop\Spring 2023\CS 766\MATLAB\ams\';
+folder = fullfile('..','data','ams', filesep);
 filelist = dir([folder '*.jpg']);
 I = imread([folder filelist(1).name]);
 
@@ -134,7 +134,7 @@ end
 % Load the first image in the sequence
 % folder = 'C:\Users\Dimuth Panditharatne\Desktop\Spring 2023\CS 766\MATLAB\ams\';
 % folder = 'C:\Users\Dimuth Panditharatne\Desktop\Spring 2023\CS 766\MATLAB\ams-shaky-1\';
-folder = 'C:\Users\Dimuth Panditharatne\Desktop\Spring 2023\CS 766\MATLAB\dam-shaky\';
+folder = fullfile('..','data','dam-shaky', filesep);
 filelist = dir([folder '*.jpg']);
 I = imread([folder filelist(1).name]);
 
